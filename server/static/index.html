@@ -98,7 +98,10 @@ function ago(ts) {
 
 async function loadTasks() {
   const t = await (await fetch("/api/tasks")).json();
-  $("task").innerHTML = t.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
+  $("task").innerHTML = t.map(x => {
+    const note = x.file ? ` — ${x.file}` : (x.available ? "" : " — no file on server");
+    return `<option value="${esc(x.id)}" ${x.available ? "" : "disabled"}>${esc(x.label + note)}</option>`;
+  }).join("");
 }
 
 async function load() {
@@ -150,10 +153,12 @@ function render() {
 
 async function queue(ids) {
   const task = $("task").value;
-  const res = await (await fetch("/api/jobs", {
+  const r = await fetch("/api/jobs", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({client_ids: ids, task})
-  })).json();
+  });
+  const res = await r.json();
+  if (!r.ok) { alert(res.detail || "Could not queue task."); return; }
   if (res.created.length < ids.length) alert(`${ids.length - res.created.length} skipped (same task already waiting/running).`);
   load();
 }

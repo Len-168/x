@@ -13,5 +13,9 @@ server/provision.db
 server/*.bak
 agent/agent.log
 
+# Installer files served to agents (large binaries)
+server/packages/**/*.exe
+server/packages/**/*.msi
+
 # macOS
 .DS_Store

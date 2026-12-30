@@ -8,7 +8,7 @@ Layout:
   agent.py      entry point + main loop
   tasks.py      task allowlist (task name -> function)
   core/         config, logger, system (shell helpers), machine info, server API
-  services/     one file per installable app (subclass WingetService)
+  services/     one file per installable app (subclass AppService)
 
 Config: agent_config.json next to agent.py / agent.exe, e.g.
   {"server": "http://192.168.1.10:8000", "token": "change-me-secret-token"}
@@ -36,7 +36,7 @@ def run_job(api: Api, job: dict, hostname: str):
     else:
         api.report(job["id"], "running", f"Started {task} on {hostname}\n")
         try:
-            ok, out = fn()
+            ok, out = fn(api)
         except Exception as e:  # keep agent alive whatever happens
             ok, out = False, f"Agent error: {e!r}"
     api.report(job["id"], "success" if ok else "failed", out)

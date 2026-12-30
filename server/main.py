@@ -6,6 +6,7 @@ MB Provision Server (MVP)
 
 Run:  uvicorn main:app --host 0.0.0.0 --port 8000
 """
+import hashlib
 import os
 import sqlite3
 import time
@@ -20,12 +21,19 @@ from pydantic import BaseModel
 
 BASE = Path(__file__).parent
 DB_PATH = BASE / "provision.db"
+PACKAGES_DIR = BASE / "packages"  # installers agents can download: packages/<app>/<file>.exe|.msi
+PACKAGES_DIR.mkdir(exist_ok=True)
 AGENT_TOKEN = os.environ.get("MB_AGENT_TOKEN", "change-me-secret-token")
 ONLINE_SECONDS = 15  # agent polls every ~3s; older than this = offline
 
 # Tasks the dashboard is allowed to queue. Agent has its own matching allowlist.
 ALLOWED_TASKS = {
-    "install_telegram": "Install Telegram Desktop",
+    "install_telegram": "Install Telegram (winget, internet)",
+    "install_telegram_server": "Install Telegram (file from server)",
+}
+# Tasks that need an installer file from PACKAGES_DIR/<app>/
+TASK_PACKAGES = {
+    "install_telegram_server": "telegram",
 }
 
 app = FastAPI(title="MB Provision Server")
@@ -65,6 +73,29 @@ init_db()
 def check_token(token: Optional[str]):
     if token != AGENT_TOKEN:
         raise HTTPException(status_code=401, detail="bad token")
+
+
+# ---------- packages (installer files) ----------
+_sha_cache: dict = {}
+
+
+def find_package(app: str) -> Optional[Path]:
+    """Newest .exe/.msi in packages/<app>/, or None."""
+    folder = PACKAGES_DIR / app
+    files = [f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in (".exe", ".msi")] \
+        if folder.is_dir() else []
+    return max(files, key=lambda f: f.stat().st_mtime) if files else None
+
+
+def sha256_of(path: Path) -> str:
+    key = (str(path), path.stat().st_mtime, path.stat().st_size)
+    if key not in _sha_cache:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        _sha_cache[key] = h.hexdigest()
+    return _sha_cache[key]
 
 
 # ---------- agent API ----------
@@ -139,6 +170,17 @@ def result(body: ResultIn, x_token: Optional[str] = Header(None)):
     return {"ok": True}
 
 
+@app.get("/api/agent/packages/{app_name}")
+def download_package(app_name: str, x_token: Optional[str] = Header(None)):
+    check_token(x_token)
+    if app_name not in TASK_PACKAGES.values():  # only known apps, no path tricks
+        raise HTTPException(status_code=404, detail="unknown package")
+    f = find_package(app_name)
+    if not f:
+        raise HTTPException(status_code=404, detail=f"no installer in packages/{app_name}/")
+    return FileResponse(f, filename=f.name, headers={"X-Filename": f.name, "X-SHA256": sha256_of(f)})
+
+
 # ---------- dashboard API ----------
 class JobIn(BaseModel):
     client_ids: list[str]
@@ -147,7 +189,13 @@ class JobIn(BaseModel):
 
 @app.get("/api/tasks")
 def tasks():
-    return [{"id": k, "label": v} for k, v in ALLOWED_TASKS.items()]
+    out = []
+    for k, v in ALLOWED_TASKS.items():
+        app_name = TASK_PACKAGES.get(k)
+        f = find_package(app_name) if app_name else None
+        out.append({"id": k, "label": v, "available": not app_name or f is not None,
+                    "file": f.name if f else None})
+    return out
 
 
 @app.get("/api/clients")
@@ -173,6 +221,10 @@ def clients():
 def create_jobs(body: JobIn):
     if body.task not in ALLOWED_TASKS:
         raise HTTPException(status_code=400, detail="task not allowed")
+    app_name = TASK_PACKAGES.get(body.task)
+    if app_name and not find_package(app_name):
+        raise HTTPException(status_code=400,
+                            detail=f"No installer on server. Put the .exe in server/packages/{app_name}/")
     now = time.time()
     ids = []
     with closing(db()) as c, c:

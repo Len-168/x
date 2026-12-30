@@ -1,5 +1,5 @@
-"""App services the agent can install. One file per app; subclass WingetService."""
-from services.base import WingetService
+"""App services the agent can install. One file per app; subclass AppService."""
+from services.base import AppService
 from services.telegram import TelegramService
 
-__all__ = ["WingetService", "TelegramService"]
+__all__ = ["AppService", "TelegramService"]

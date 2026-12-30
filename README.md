@@ -28,11 +28,17 @@ Dashboard → ម៉ាស៊ីនត្រូវតែ **Online** → **Run ta
 
 Agent ប្រើ `winget install --id Telegram.TelegramDesktop`។ បើបានដំឡើងរួចហើយ វារំលង។
 
+មានជម្រើស ២ ក្នុង dropdown៖
+- **Install Telegram (winget, internet)** — ទាញពី internet តាម winget
+- **Install Telegram (file from server)** — ទាញ installer ពី server (LAN) មិនចាំបាច់ internet/winget។
+  ដាក់ file `tsetup-x64.x.y.z.exe` (ពី https://desktop.telegram.org) ក្នុង `server/packages/telegram/` → refresh dashboard។
+  Server ផ្ញើ file ថ្មីបំផុតក្នុង folder ហើយ agent ពិនិត្យ SHA-256 មុនដំឡើង។
+
 ## ⚠️ ចំណាំ
 - **winget**: Windows 10/11 ដែល update ហើយមានស្រាប់។ បើ log បង្ហាញ "winget not found" → update "App Installer" ពី Microsoft Store។
 - Telegram ដំឡើងតាម internet ដូច្នេះម៉ាស៊ីនអតិថិជនត្រូវមាន internet។
 - **សុវត្ថិភាព**: dashboard មិនទាន់មាន login ទេ (MVP សម្រាប់តែ LAN)។ កុំបើក port 8000 ទៅ internet។ Server អាចបញ្ជាបានតែ task ដែលមានក្នុង `ALLOWED_TASKS` ហើយ agent ធ្វើបានតែ task នៅក្នុង `TASKS` ប៉ុណ្ណោះ។
-- **បន្ថែម task ថ្មី**: បង្កើត service ក្នុង `agent/services/` (subclass `WingetService`), បន្ថែមក្នុង `TASKS` (`agent/tasks.py`) និងឈ្មោះក្នុង `ALLOWED_TASKS` (`server/main.py`)។
+- **បន្ថែម task ថ្មី**: បង្កើត service ក្នុង `agent/services/` (subclass `AppService`), បន្ថែមក្នុង `TASKS` (`agent/tasks.py`) និងឈ្មោះក្នុង `ALLOWED_TASKS` (`server/main.py`)។
 
 ## Agent folder
 ```
@@ -40,5 +46,5 @@ agent/
   agent.py          entry point + main loop
   tasks.py          task allowlist (task name -> function)
   core/             config, logger, system (shell), machine info, server API
-  services/         base.py (WingetService) + one file per app (telegram.py)
+  services/         base.py (AppService) + one file per app (telegram.py)
 ```
