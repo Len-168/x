@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Build output
+build/
+dist/
+*.spec
+
+# Server data (do not commit)
+server/provision.db
+server/*.bak
+agent/agent.log
+
+# macOS
+.DS_Store

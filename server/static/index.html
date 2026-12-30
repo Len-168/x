@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MB Provision — Computers</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --text:#1d2330; --muted:#6b7280;
+          --blue:#2563eb; --green:#16a34a; --red:#dc2626; --amber:#d97706; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: system-ui, "Segoe UI", "Khmer OS Battambang", sans-serif;
+         background:var(--bg); color:var(--text); font-size:14px; }
+  header { background:#111827; color:#fff; padding:14px 24px; display:flex; align-items:center; gap:16px; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .stat { font-size:13px; color:#cbd5e1; }
+  main { padding:20px 24px; }
+  .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  input[type=search] { padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:260px; }
+  select, button { padding:8px 12px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; font-size:14px; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.primary:disabled { opacity:.5; cursor:default; }
+  button.small { padding:4px 8px; font-size:12px; }
+  button.danger { color:var(--red); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:10px 12px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { background:#fafbfc; font-weight:600; font-size:12px; text-transform:uppercase; color:var(--muted); cursor:pointer; user-select:none; }
+  th.nosort { cursor:default; }
+  tr:hover td { background:#f9fafb; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .on { background:var(--green); } .off { background:#9ca3af; }
+  .badge { padding:2px 8px; border-radius:10px; font-size:12px; font-weight:500; }
+  .b-pending { background:#fef3c7; color:var(--amber); }
+  .b-running { background:#dbeafe; color:var(--blue); }
+  .b-success { background:#dcfce7; color:var(--green); }
+  .b-failed  { background:#fee2e2; color:var(--red); }
+  .muted { color:var(--muted); }
+  .empty { padding:40px; text-align:center; color:var(--muted); }
+  dialog { border:none; border-radius:10px; width:min(800px,92vw); padding:0; }
+  dialog header { border-radius:10px 10px 0 0; justify-content:space-between; }
+  dialog .body { padding:16px; max-height:65vh; overflow:auto; }
+  pre { background:#0f172a; color:#e2e8f0; padding:12px; border-radius:6px; font-size:12px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MB Provision</h1>
+  <span class="stat" id="stat">—</span>
+</header>
+
+<main>
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="Search hostname, IP, model, serial…">
+    <select id="task"></select>
+    <button class="primary" id="runSel" disabled>Run on selected (0)</button>
+    <label class="muted"><input type="checkbox" id="onlyOnline"> Online only</label>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th class="nosort"><input type="checkbox" id="all"></th>
+          <th data-k="online">Status</th>
+          <th data-k="hostname">Hostname</th>
+          <th data-k="ip">IP</th>
+          <th data-k="model">Model</th>
+          <th data-k="serial">Serial</th>
+          <th data-k="os">OS</th>
+          <th data-k="last_seen">Last seen</th>
+          <th class="nosort">Last job</th>
+          <th class="nosort">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>No computers yet. Run <b>agent.py</b> on a client computer.</div>
+  </div>
+</main>
+
+<dialog id="dlg">
+  <header><h1 id="dlgTitle">Jobs</h1><button class="small" onclick="dlg.close()">Close</button></header>
+  <div class="body" id="dlgBody"></div>
+</dialog>
+
+<script>
+let data = [], selected = new Set(), sortKey = "last_seen", sortDir = -1;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function ago(ts) {
+  if (!ts) return "—";
+  const s = Math.round(Date.now()/1000 - ts);
+  if (s < 60) return s + "s ago";
+  if (s < 3600) return Math.round(s/60) + "m ago";
+  return new Date(ts*1000).toLocaleString();
+}
+
+async function loadTasks() {
+  const t = await (await fetch("/api/tasks")).json();
+  $("task").innerHTML = t.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
+}
+
+async function load() {
+  try { data = await (await fetch("/api/clients")).json(); } catch { return; }
+  render();
+}
+
+function render() {
+  const q = $("q").value.toLowerCase().trim();
+  let rows = data.filter(r =>
+    (!$("onlyOnline").checked || r.online) &&
+    (!q || [r.hostname, r.ip, r.model, r.serial, r.os].join(" ").toLowerCase().includes(q)));
+  rows.sort((a, b) => {
+    const x = a[sortKey] ?? "", y = b[sortKey] ?? "";
+    return (x > y ? 1 : x < y ? -1 : 0) * sortDir;
+  });
+
+  const ids = new Set(data.map(r => r.id));
+  [...selected].forEach(id => { if (!ids.has(id)) selected.delete(id); });
+
+  $("rows").innerHTML = rows.map(r => {
+    const j = r.last_job;
+    const job = j ? `<span class="badge b-${esc(j.status)}">${esc(j.status)}</span> <span class="muted">${esc(j.task)}</span>` : `<span class="muted">—</span>`;
+    return `<tr>
+      <td><input type="checkbox" data-id="${esc(r.id)}" ${selected.has(r.id) ? "checked" : ""}></td>
+      <td><span class="dot ${r.online ? "on" : "off"}"></span>${r.online ? "Online" : "Offline"}</td>
+      <td><b>${esc(r.hostname)}</b></td>
+      <td>${esc(r.ip)}</td>
+      <td>${esc(r.model)}</td>
+      <td class="muted">${esc(r.serial)}</td>
+      <td class="muted">${esc(r.os)}</td>
+      <td class="muted">${ago(r.last_seen)}</td>
+      <td>${job}</td>
+      <td>
+        <button class="small" data-run="${esc(r.id)}" ${r.online ? "" : "disabled"}>Run task</button>
+        <button class="small" data-log="${esc(r.id)}" data-name="${esc(r.hostname)}">Logs</button>
+        <button class="small danger" data-del="${esc(r.id)}">Remove</button>
+      </td>
+    </tr>`;
+  }).join("");
+
+  $("empty").hidden = data.length > 0;
+  const on = data.filter(r => r.online).length;
+  $("stat").textContent = `${data.length} computers · ${on} online`;
+  $("runSel").textContent = `Run on selected (${selected.size})`;
+  $("runSel").disabled = selected.size === 0;
+  $("all").checked = rows.length > 0 && rows.every(r => selected.has(r.id));
+}
+
+async function queue(ids) {
+  const task = $("task").value;
+  const res = await (await fetch("/api/jobs", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({client_ids: ids, task})
+  })).json();
+  if (res.created.length < ids.length) alert(`${ids.length - res.created.length} skipped (same task already waiting/running).`);
+  load();
+}
+
+async function showLogs(id, name) {
+  const jobs = await (await fetch(`/api/clients/${id}/jobs`)).json();
+  $("dlgTitle").textContent = "Jobs — " + name;
+  $("dlgBody").innerHTML = jobs.length ? jobs.map(j => `
+    <p><span class="badge b-${esc(j.status)}">${esc(j.status)}</span> <b>${esc(j.task)}</b>
+       <span class="muted">${new Date(j.created*1000).toLocaleString()}</span></p>
+    <pre>${esc(j.log || "(no output yet)")}</pre>`).join("") : `<p class="muted">No jobs yet.</p>`;
+  $("dlg").showModal();
+}
+
+document.addEventListener("click", e => {
+  const t = e.target;
+  if (t.dataset.run) queue([t.dataset.run]);
+  if (t.dataset.log) showLogs(t.dataset.log, t.dataset.name);
+  if (t.dataset.del && confirm("Remove this computer from the list?"))
+    fetch(`/api/clients/${t.dataset.del}`, {method: "DELETE"}).then(load);
+  if (t.tagName === "TH" && t.dataset.k) {
+    sortDir = sortKey === t.dataset.k ? -sortDir : 1; sortKey = t.dataset.k; render();
+  }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.id) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
+  if (t.id === "all") {
+    document.querySelectorAll("#rows input[data-id]").forEach(cb => t.checked ? selected.add(cb.dataset.id) : selected.delete(cb.dataset.id));
+    render();
+  }
+  if (t.id === "onlyOnline") render();
+});
+$("q").addEventListener("input", render);
+$("runSel").addEventListener("click", () => queue([...selected].filter(id => data.find(r => r.id === id)?.online)));
+
+loadTasks(); load(); setInterval(load, 3000);
+</script>
+</body>
+</html>
